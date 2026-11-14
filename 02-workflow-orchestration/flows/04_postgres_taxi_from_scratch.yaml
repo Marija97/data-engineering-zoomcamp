@@ -132,7 +132,6 @@ tasks:
       taskRunner:
         type: io.kestra.plugin.core.runner.Process
 
-      commands:
         # The shell commands to be executed
         # wget downloads the file compressed as .gz. and gunzip decompresses it
         # and the result gets written in the file with the name defined in variables
@@ -349,7 +348,7 @@ tasks:
     # =========================================================================
     # Execute this branch only when taxi = green
     #
-    # The logic is the same as to the yellow branch, 
+    # The logic is the same as the yellow branch, 
     # except for the green taxi data having a different schema.
     - id: if_green_taxi
       type: io.kestra.plugin.core.flow.If
