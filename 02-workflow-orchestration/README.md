@@ -18,13 +18,15 @@ This module moves the Module 1 ingestion from a one-off script to an **orchestra
 flowchart LR
     subgraph Kestra["Kestra flow: 04_postgres_taxi_from_scratch"]
         I["Inputs<br/>taxi · year · month"] --> L["set_labels"]
-        L --> E["extract<br/>wget + gunzip"]
+        L --> E["extract<br/>wget, then gunzip"]
         E --> B{"taxi type?"}
         B -->|yellow| Y["yellow branch"]
         B -->|green| G["green branch"]
-        Y --> R["remove_staging_table"]
-        G --> R
-        R --> P["purge_files"]
+        Y --> F
+        G --> F
+        subgraph F["finally: always runs, even on failure"]
+            R["remove_staging_table"] --> P["purge_files"]
+        end
     end
 
     SRC[("NYC TLC CSVs<br/>GitHub releases")] --> E
@@ -46,10 +48,12 @@ flowchart LR
 | Decision | Why |
 |---|---|
 | **Load into a staging table, then `MERGE` into the final table** | Makes the flow **idempotent**: re-running the same month inserts no duplicate rows. Only rows whose `unique_row_id` isn't already in the final table are inserted. |
-| **`unique_row_id` = md5 of identifying columns** | The source data has no natural primary key. Hashing vendor, pickup/dropoff times, locations, fare and distance gives a deterministic row identity. |
+| **`unique_row_id` = md5 of identifying columns, joined with `\|`** | The source data has no natural primary key. Hashing vendor, pickup/dropoff times, locations, fare and distance gives a deterministic row identity. The `\|` separator (`concat_ws`) keeps different rows from producing the same string. Without it, `1` + `23` and `12` + `3` would both become `123`. |
 | **`PRIMARY KEY` on `unique_row_id` in the final table** | Creates an index, so the `MERGE` join doesn't scan the whole final table on every load. It also enforces uniqueness at the database level. |
+| **`SELECT DISTINCT ON (unique_row_id)` as the `MERGE` source** | Some monthly files contain identical rows. These share a `unique_row_id`, and inserting both in one `MERGE` would violate the primary key and fail the run. Deduplicating the staging rows first keeps one copy of each. |
+| **Download and decompress as two separate commands** | In a pipe (`wget ... \| gunzip`), the shell only reports the last command's exit code, so a failed download didn't fail the task. As separate commands, a failed download stops the run right away. |
 | **`filename` column** | Lineage: every row records which monthly file it came from. |
-| **Drop the staging table at the end** | Staging is temporary. Removing it saves storage. |
+| **Cleanup in a `finally` block** | Dropping the staging table and purging execution files run whether the load succeeds or fails, so a failed run doesn't leave leftovers behind. |
 | **`concurrency: limit 1, behavior: QUEUE`** | All runs for one taxi type share one staging table. Two parallel runs would overwrite each other's staging data, so extra runs wait in a queue. |
 | **`pluginDefaults` for the Postgres connection** | Defines the connection once instead of repeating it in every SQL task. |
 | **Credentials via `{{ secret(...) }}`** | No passwords in the flow file. Values come from a git-ignored `.env_encoded` file. |
@@ -103,7 +107,6 @@ docker compose up -d
 
 - **Remove the yellow/green duplication.** The two branches share the same logic, so the schema-specific parts could be moved into variables or subflows.
 - **Data quality checks.** For example, row counts staged vs. merged, null checks on timestamps, and failing the run on anomalies.
-- **Deduplicate inside staging before `MERGE`.** Identical rows within one file share the same `unique_row_id`, which would conflict with the primary key.
 
 ## Key Learnings
 
