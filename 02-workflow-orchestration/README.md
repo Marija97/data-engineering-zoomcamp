@@ -103,11 +103,6 @@ docker compose up -d
 
 > The credentials in `docker-compose.yaml` are local development defaults only.
 
-## What I'd Improve Next
-
-- **Remove the yellow/green duplication.** The two branches share the same logic, so the schema-specific parts could be moved into variables or subflows.
-- **Data quality checks.** For example, row counts staged vs. merged, null checks on timestamps, and failing the run on anomalies.
-
 ## Key Learnings
 
 - Orchestration is more than scheduling. It covers parameterization, retries, concurrency, lineage and observability.
