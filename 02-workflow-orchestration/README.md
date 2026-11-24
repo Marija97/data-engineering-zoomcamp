@@ -15,32 +15,31 @@ This module moves the Module 1 ingestion from a one-off script to an **orchestra
 ## Pipeline Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Kestra["Kestra flow: 04_postgres_taxi_from_scratch"]
-        I["Inputs<br/>taxi · year · month"] --> L["set_labels"]
-        L --> E["extract<br/>wget, then gunzip"]
-        E --> B{"taxi type?"}
-        B -->|yellow| Y["yellow branch"]
-        B -->|green| G["green branch"]
-        Y --> F
-        G --> F
-        subgraph F["finally: always runs, even on failure"]
-            R["remove_staging_table"] --> P["purge_files"]
-        end
-    end
+graph LR
+  Start[Select Taxi, Year & Month] --> SetLabel[Set Labels]
+  SetLabel --> Extract[Extract CSV Data<br/>wget, then gunzip]
+  Extract -->|Taxi=Yellow| YellowFinalTable[Create Yellow Final Table]:::yellow
+  Extract -->|Taxi=Green| GreenFinalTable[Create Green Final Table]:::green
+  YellowFinalTable --> YellowStaging[Create Yellow Staging Table]:::yellow
+  GreenFinalTable --> GreenStaging[Create Green Staging Table]:::green
+  YellowStaging --> YellowTruncate[Truncate Staging Table]:::yellow
+  GreenStaging --> GreenTruncate[Truncate Staging Table]:::green
+  YellowTruncate --> YellowCopyIn[Load Data to Staging Table]:::yellow
+  GreenTruncate --> GreenCopyIn[Load Data to Staging Table]:::green
+  YellowCopyIn --> YellowRowId[Add unique_row_id & filename]:::yellow
+  GreenCopyIn --> GreenRowId[Add unique_row_id & filename]:::green
+  YellowRowId --> YellowMerge[Merge Distinct Yellow Rows]:::yellow
+  GreenRowId --> GreenMerge[Merge Distinct Green Rows]:::green
+  YellowMerge --> DropStaging
+  GreenMerge --> DropStaging
 
-    SRC[("NYC TLC CSVs<br/>GitHub releases")] --> E
+  subgraph Finally[finally: always runs, even on failure]
+    DropStaging[Drop Staging Table]:::cleanup --> Purge[Purge Execution Files]:::cleanup
+  end
 
-    subgraph Branch["Each branch (same steps, different schema)"]
-        direction TB
-        C1["CREATE final table<br/>IF NOT EXISTS"] --> C2["CREATE staging table"]
-        C2 --> T["TRUNCATE staging"]
-        T --> CP["COPY CSV → staging"]
-        CP --> U["UPDATE: unique_row_id (md5)<br/>+ filename"]
-        U --> M["MERGE staging → final<br/>insert only new rows"]
-    end
-
-    M --> PG[("PostgreSQL<br/>yellow_tripdata / green_tripdata")]
+  classDef yellow fill:#FFD700,stroke:#000,stroke-width:1px,color:#000;
+  classDef green fill:#32CD32,stroke:#000,stroke-width:1px,color:#000;
+  classDef cleanup fill:#D3D3D3,stroke:#000,stroke-width:1px,color:#000;
 ```
 
 ## Design Decisions
