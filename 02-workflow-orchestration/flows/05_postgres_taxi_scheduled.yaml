@@ -1,11 +1,10 @@
 # Assignment:  Build a Kestra workflow from scratch that downloads 
 #              NYC Taxi Trip Data and loads it into PostgreSQL
-id: 04_postgres_taxi_from_scratch
+id: 05_postgres_taxi_scheduled
 namespace: zoomcamp.masha
 description: 
-  Extract Yellow and Green Taxi trip data partitioned by year and 
-  month, load each monthly dataset into a PostgreSQL staging table, 
-  and merge the data into the corresponding final destination table.
+  Monthly scheduled version of the taxi pipeline. The trigger date sets
+  which month's data is loaded, and backfills load historical months.
 
 
 # CSV data source: https://github.com/DataTalksClub/nyc-tlc-data/releases
