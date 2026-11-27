@@ -551,3 +551,32 @@ finally:
 concurrency:
   limit: 1
   behavior: QUEUE
+
+# =============================================================================
+# Triggers
+# =============================================================================
+# A Schedule trigger starts the flow automatically at the times given by a
+# cron expression. Each run gets the scheduled date as {{trigger.date}},
+# which the variables use to pick the year and month of the file to load.
+#
+# Cron format: minute hour day-of-month month day-of-week
+#
+# Backfill: in the Kestra UI (Triggers tab), a trigger can be run for a past
+# date range. Kestra then creates one execution per scheduled date in that
+# range, for example 12 runs for green taxi data in 2019.
+triggers:
+
+  # Load green taxi data at 09:00 UTC on the 1st day of every month
+  - id: green_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 9 1 * *"
+    inputs:
+      taxi: green
+
+  # Load yellow taxi data at 10:00 UTC on the 1st day of every month.
+  # One hour later than green, so the two loads don't overlap.
+  - id: yellow_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 10 1 * *"
+    inputs:
+      taxi: yellow
