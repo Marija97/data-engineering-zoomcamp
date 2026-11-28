@@ -10,6 +10,7 @@ This module moves the Module 1 ingestion from a one-off script to an **orchestra
 
 - A local Kestra stack in Docker Compose: Kestra, its own Postgres backend, the `ny_taxi` Postgres database and pgAdmin.
 - `04_postgres_taxi_from_scratch.yaml`: an end-to-end ELT flow I wrote **step by step myself** instead of copying the course solution (`04_postgres_taxi.yaml`, kept for reference).
+- `05_postgres_taxi_scheduled.yaml`: my 04 flow adapted to run **on a monthly schedule**, with **backfills** for historical months.
 - Database credentials stored as **Kestra secrets** instead of being hardcoded in the flow.
 
 ## Pipeline Architecture
@@ -59,6 +60,25 @@ graph LR
 | **Execution labels (`file`, `taxi`)** | Makes runs easy to find and filter in the Kestra UI. |
 | **Separate yellow / green branches** | The two datasets have different schemas (`tpep_*` vs `lpep_*` timestamps, plus extra green columns like `ehail_fee` and `trip_type`). |
 
+## Scheduling and Backfills
+
+`05_postgres_taxi_scheduled.yaml` is the same pipeline as above, started by a schedule instead of by hand. The year and month inputs are gone: each run takes them from its **trigger date** (`trigger.date`).
+
+| Trigger | Cron | Runs at |
+|---|---|---|
+| `green_schedule` | `0 9 1 * *` | 09:00 UTC on the 1st of every month |
+| `yellow_schedule` | `0 10 1 * *` | 10:00 UTC on the 1st of every month |
+
+Cron fields, left to right: minute, hour, day of month, month, day of week (`*` = every value).
+
+**Backfill.** A backfill runs a trigger for a past date range, creating one execution per scheduled date in that range. I backfilled green taxi data for January–March 2020:
+
+![Backfill settings: green taxi, 2020-01-01 to 2020-03-02](images/backfill_green_2020_settings.png)
+
+All three runs succeeded, one per month. They ran **one after another, not in parallel**, because of the `concurrency: limit 1, QUEUE` setting. All runs share one staging table, so parallel runs would overwrite each other's data.
+
+![Backfill executions: three successful green taxi runs, 2020-01 to 2020-03](images/backfill_green_2020_executions.png)
+
 ## Flows in This Folder
 
 | Flow | What it covers |
@@ -68,6 +88,7 @@ graph LR
 | `03_getting_started_data_pipeline.yaml` | A simple extract → transform → query pipeline |
 | `04_postgres_taxi.yaml` | Course reference solution |
 | `04_postgres_taxi_from_scratch.yaml` | **My own implementation** (described above) |
+| `05_postgres_taxi_scheduled.yaml` | **My 04 flow on a monthly schedule**, with backfills |
 
 ## How to Run Locally
 
@@ -100,6 +121,8 @@ docker compose up -d
 
 **3. Run the flow.** In the Kestra UI, create a new flow and paste in `flows/04_postgres_taxi_from_scratch.yaml`. Then click **Execute** and pick the taxi type, year and month.
 
+**4. Run a backfill.** Add `flows/05_postgres_taxi_scheduled.yaml` the same way. On the flow's **Triggers** tab, choose **Backfill executions** on a trigger and pick a past date range. Kestra creates one run per month in that range.
+
 > The credentials in `docker-compose.yaml` are local development defaults only.
 
 ## Key Learnings
@@ -107,3 +130,4 @@ docker compose up -d
 - Orchestration is more than scheduling. It covers parameterization, retries, concurrency, lineage and observability.
 - Idempotency has to be designed in from the start, with staging tables, deterministic keys and merges.
 - Keeping secrets out of code applies to pipeline definitions too, not just application code.
+- A scheduled flow should get its time window from the trigger, not from inputs. The same flow then works for daily runs and for backfilling the past.
