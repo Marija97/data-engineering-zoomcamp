@@ -21,7 +21,7 @@ variable "region" {
 
 variable "gcs_bucket_name" {
   description = "My Storage Bucket Name"
-  default     = "terrabucket-01"
+  default     = "terrabucket"
 }
 
 variable "bq_dataset_name" {

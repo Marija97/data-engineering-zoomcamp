@@ -18,11 +18,11 @@ tasks:
     type: io.kestra.plugin.core.kv.Set
     key: GCP_BUCKET_NAME
     kvType: STRING
-    value: dtc-de-course-507510-module2-kestra
+    value: dtc-de-course-507510-terrabucket
 
   - id: gcp_dataset
     type: io.kestra.plugin.core.kv.Set
     key: GCP_DATASET
     kvType: STRING
-    value: zoomcamp-module2
+    value: demo_dataset
 
