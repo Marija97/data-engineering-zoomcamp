@@ -1,5 +1,14 @@
+# Assignment:  Store GCP settings in the Kestra KV Store
+#
+# Based on the DataTalksClub Data Engineering Zoomcamp (Module 2).
+# The bucket and dataset are created with Terraform in Module 1.
 id: 06_gcp_kv
 namespace: zoomcamp.masha
+description: 
+  Store the GCP project, location, bucket and dataset as KV Store values,
+  so all GCP flows in this namespace can read them with kv(). The service
+  account key is not stored here. It's a Kestra secret, because it's
+  sensitive.
 
 tasks:
   - id: gcp_project_id
