@@ -2,16 +2,17 @@
 
 My Module 2 work for the **DataTalks.Club Data Engineering Zoomcamp (2026 cohort)**.
 
-This module moves the Module 1 ingestion from a one-off script to an **orchestrated, parameterized, idempotent pipeline** in [Kestra](https://kestra.io). It loads monthly NYC Taxi trip data (yellow and green) into PostgreSQL.
+This module moves the Module 1 ingestion from a one-off script to an **orchestrated, parameterized, idempotent pipeline** in [Kestra](https://kestra.io). It loads monthly NYC Taxi trip data (yellow and green) into PostgreSQL locally, and then sets up the same pipeline for Google Cloud (GCS + BigQuery).
 
 ---
 
 ## What Was Built
 
 - A local Kestra stack in Docker Compose: Kestra, its own Postgres backend, the `ny_taxi` Postgres database and pgAdmin.
-- `04_postgres_taxi_from_scratch.yaml`: an end-to-end ELT flow I wrote **step by step myself** instead of copying the course solution (`04_postgres_taxi.yaml`, kept for reference).
+- `04_postgres_taxi_from_scratch.yaml`: an end-to-end pipeline I wrote **step by step myself** instead of copying the course solution (`04_postgres_taxi.yaml`, kept for reference).
 - `05_postgres_taxi_scheduled.yaml`: my 04 flow adapted to run **on a monthly schedule**, with **backfills** for historical months.
-- Database credentials stored as **Kestra secrets** instead of being hardcoded in the flow.
+- `06_gcp_kv.yaml`: stores GCP settings (project, location, bucket, dataset) in Kestra's **KV Store**. The GCS bucket and BigQuery dataset come from my **Terraform** setup in Module 1.
+- Database credentials and the GCP service account key stored as **Kestra secrets** instead of being hardcoded in flows.
 
 ## Pipeline Architecture
 
@@ -57,6 +58,7 @@ graph LR
 | **`concurrency: limit 1, behavior: QUEUE`** | All runs for one taxi type share one staging table. Two parallel runs would overwrite each other's staging data, so extra runs wait in a queue. |
 | **`pluginDefaults` for the Postgres connection** | Defines the connection once instead of repeating it in every SQL task. |
 | **Credentials via `{{ secret(...) }}`** | No passwords in the flow file. Values come from a git-ignored `.env_encoded` file. |
+| **Configuration in the KV Store, credentials in secrets** | GCP settings can change without editing any flow. The service account key stays encrypted and out of Git. |
 | **Execution labels (`file`, `taxi`)** | Makes runs easy to find and filter in the Kestra UI. |
 | **Separate yellow / green branches** | The two datasets have different schemas (`tpep_*` vs `lpep_*` timestamps, plus extra green columns like `ehail_fee` and `trip_type`). |
 
@@ -79,6 +81,22 @@ All three runs succeeded, one per month. They ran **one after another, not in pa
 
 ![Backfill executions: three successful green taxi runs, 2020-01 to 2020-03](images/backfill_green_2020_executions.png)
 
+## Moving to Google Cloud
+
+The next flows load the same taxi data into **Google Cloud Storage (data lake)** and **BigQuery (data warehouse)**. That changes the approach from ETL to ELT:
+
+- **ETL** (Extract, Transform, Load): transform the data first, then load the result.
+- **ELT** (Extract, Load, Transform): load the raw CSV into GCS first, then transform it inside BigQuery, which processes large datasets much faster than a local machine.
+
+**GCP setup.** The GCS bucket and BigQuery dataset are created with Terraform in [Module 1](../01-docker-terraform/). Kestra only needs to know where they are and how to authenticate:
+
+| Value | Stored in | Why |
+|---|---|---|
+| Project ID, location, bucket, dataset | KV Store, set by `06_gcp_kv.yaml` | Not sensitive, and shared by all GCP flows in the `zoomcamp.masha` namespace |
+| Service account key | Kestra secret `GCP_SERVICE_ACCOUNT` | Sensitive: kept in the git-ignored `.env_encoded`, never in a flow or the KV Store |
+
+`GCP_LOCATION` is `EU`, the same location as the dataset. BigQuery jobs fail if the location doesn't match the dataset's.
+
 ## Flows in This Folder
 
 | Flow | What it covers |
@@ -89,6 +107,7 @@ All three runs succeeded, one per month. They ran **one after another, not in pa
 | `04_postgres_taxi.yaml` | Course reference solution |
 | `04_postgres_taxi_from_scratch.yaml` | **My own implementation** (described above) |
 | `05_postgres_taxi_scheduled.yaml` | **My 04 flow on a monthly schedule**, with backfills |
+| `06_gcp_kv.yaml` | GCP settings stored in the Kestra KV Store |
 
 ## How to Run Locally
 
@@ -107,6 +126,12 @@ while IFS='=' read -r key value; do
 done < .env > .env_encoded
 ```
 
+For the GCP flows, also add the service account key. It's a multi-line JSON file, so it's encoded separately and appended **after** the step above (the loop overwrites `.env_encoded`):
+
+```bash
+echo "SECRET_GCP_SERVICE_ACCOUNT=$(base64 -w 0 path/to/service-account.json)" >> .env_encoded
+```
+
 **2. Start the stack:**
 
 ```bash
@@ -123,6 +148,8 @@ docker compose up -d
 
 **4. Run a backfill.** Add `flows/05_postgres_taxi_scheduled.yaml` the same way. On the flow's **Triggers** tab, choose **Backfill executions** on a trigger and pick a past date range. Kestra creates one run per month in that range.
 
+**5. Set up GCP.** Create the bucket and dataset with Terraform (see [Module 1](../01-docker-terraform/)). Then add `flows/06_gcp_kv.yaml` to Kestra, adjust the values to your own project, and run it. The values appear under **Namespaces → zoomcamp.masha → KV Store**.
+
 > The credentials in `docker-compose.yaml` are local development defaults only.
 
 ## Key Learnings
@@ -131,3 +158,5 @@ docker compose up -d
 - Idempotency has to be designed in from the start, with staging tables, deterministic keys and merges.
 - Keeping secrets out of code applies to pipeline definitions too, not just application code.
 - A scheduled flow should get its time window from the trigger, not from inputs. The same flow then works for daily runs and for backfilling the past.
+- ETL vs ELT: in the cloud it often makes sense to load raw data first and let the warehouse do the transformations.
+- Separate configuration (KV Store) from credentials (secrets). Both stay out of flow code, but only secrets are encrypted.

@@ -121,7 +121,7 @@ uv run python ingest_data.py --year=2021 --month=1 --target-table=yellow_taxi_tr
 
 `terrademo/main.tf` defines:
 
-- a **GCS bucket** named `<project>-terrabucket-01`, with a lifecycle rule that aborts incomplete multipart uploads after 1 day and `force_destroy` enabled so `terraform destroy` can delete it even when it isn't empty
+- a **GCS bucket** named `<project>-terrabucket`, with a lifecycle rule that aborts incomplete multipart uploads after 1 day and `force_destroy` enabled so `terraform destroy` can delete it even when it isn't empty
 - a **BigQuery dataset** `demo_dataset`
 
 Both are in the `EU` location. The values are defined in `variables.tf`.
