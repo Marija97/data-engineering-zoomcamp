@@ -1,11 +1,16 @@
-# Assignment:  Build a Kestra workflow from scratch that downloads 
-#              NYC Taxi Trip Data and loads it into PostgreSQL
-id: 04_postgres_taxi_from_scratch
+# Assignment:  Load NYC Taxi Trip Data into Google Cloud: the raw CSV goes
+#              to GCS (data lake), and the data is merged into BigQuery
+#              (data warehouse)
+#
+# Based on 08_gcp_taxi.yaml from the DataTalksClub Data Engineering
+# Zoomcamp, built by adapting my own flow 04_postgres_taxi_from_scratch.yaml
+id: 08_gcp_taxi
 namespace: zoomcamp.masha
 description: 
-  Extract Yellow and Green Taxi trip data partitioned by year and 
-  month, load each monthly dataset into a PostgreSQL staging table, 
-  and merge the data into the corresponding final destination table.
+  Extract Yellow and Green Taxi trip data for a selected year and month,
+  upload the raw CSV to Google Cloud Storage, and read it in BigQuery
+  through an external table. The rows are hashed and deduplicated in a
+  staging table, then merged into the final partitioned table.
 
 
 # CSV data source: https://github.com/DataTalksClub/nyc-tlc-data/releases
@@ -60,13 +65,19 @@ variables:
   # Example:     "https://github.com/DataTalksClub/nyc-tlc-data/releases/download/yellow/yellow_tripdata_2019-01.csv.gz"
   data_src_link: "https://github.com/DataTalksClub/nyc-tlc-data/releases/download/{{inputs.taxi}}/{{vars.filename}}.gz"
 
-  # Temporary table used while loading the CSV
-  # Example: public.yellow_tripdata_staging
-  staging_table: "public.{{inputs.taxi}}_tripdata_staging"
+  # Where the raw CSV is stored in the data lake
+  # Example: gs://<bucket>/yellow_tripdata_2019-01.csv
+  gcs_file: "gs://{{kv('GCP_BUCKET_NAME')}}/{{vars.filename}}"
+
+  # External table: BigQuery reads the CSV directly from GCS, without copying it
+  ext_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging_ext" 
+ 
+  # Staging table: the CSV rows plus unique_row_id and filename, deduplicated
+  staging_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging"
 
   # Final destination table
-  # Example: public.yellow_tripdata
-  table: "public.{{inputs.taxi}}_tripdata"
+  # Example: <project>.<dataset>.yellow_tripdata
+  table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata"
 
   # Reference to the CSV file produced by the extract task
   # The extract task stores its generated files in outputFiles
@@ -74,16 +85,17 @@ variables:
   data: "{{outputs.extract.outputFiles[render(vars.filename)]}}"
 
 # =============================================================================
-# PostgreSQL connection setup
+# Google Cloud connection setup
 # =============================================================================
-# Define the pluginDefaults to avoid repeating the 
-# connection details in every PostgreSQL task
+# Define the connection once for all GCP tasks (GCS and BigQuery).
+# Non-sensitive settings come from the KV Store (set by 06_gcp_kv.yaml),
+# and the service account key comes from a Kestra secret.
 pluginDefaults:
-  - type: io.kestra.plugin.jdbc.postgresql
+  - type: io.kestra.plugin.gcp
     values:
-      url: jdbc:postgresql://pgdatabase:5432/ny_taxi
-      username: "{{ secret('POSTGRES_USERNAME') }}"
-      password: "{{ secret('POSTGRES_PASSWORD') }}"
+      serviceAccount: "{{ secret('GCP_SERVICE_ACCOUNT') }}"
+      projectId: "{{ kv('GCP_PROJECT_ID') }}"
+      location: "{{ kv('GCP_LOCATION') }}"
 
 
 # =============================================================================
