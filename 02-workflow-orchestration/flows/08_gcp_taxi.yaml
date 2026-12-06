@@ -151,6 +151,15 @@ tasks:
         - wget -q {{render(vars.data_src_link)}} -O {{render(vars.filename)}}.gz
         - gunzip -f {{render(vars.filename)}}.gz
           
+    # -------------------------------------------------------------------------
+    # Load the raw CSV into the data lake
+    # -------------------------------------------------------------------------
+    # Upload the extracted CSV to the GCS bucket. The file stays there after
+    # the run, so the raw data is kept and can be reloaded at any time.
+    - id: upload_to_gcs
+      type: io.kestra.plugin.gcp.gcs.Upload
+      from: "{{render(vars.data)}}"
+      to: "{{render(vars.gcs_file)}}"
 
     # =========================================================================
     # YELLOW TAXI PIPELINE
