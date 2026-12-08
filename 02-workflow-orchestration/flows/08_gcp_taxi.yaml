@@ -176,38 +176,43 @@ tasks:
       # -----------------------------------------------------------------------
       # Create the final table
       # -----------------------------------------------------------------------
-      # Connect to the database and
-      # create the final PostgreSQL table if it doesn't exist.
-      #
+      # Create the final BigQuery table if it doesn't exist.
       # This is where the processed taxi data will ultimately be stored.
+      #
+      # BigQuery doesn't enforce primary keys, so uniqueness of unique_row_id
+      # is handled by the MERGE further below.
+      #
+      # The table is partitioned by pickup date: a query for one month only
+      # scans that month's partitions, which is faster and cheaper.
       - id: yellow_create_table
-        type: io.kestra.plugin.jdbc.postgresql.Queries
+        type: io.kestra.plugin.gcp.bigquery.Query
 
-        # Data documentation for Yellow Taxi Trip Records: 
+        # Data documentation for Yellow Taxi Trip Records:
         # https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_yellow.pdf
         sql: |
-          CREATE TABLE IF NOT EXISTS {{render(vars.table)}} (
-              unique_row_id          text PRIMARY KEY,
-              filename               text,
-              VendorID               text,
-              tpep_pickup_datetime   timestamp,
-              tpep_dropoff_datetime  timestamp,
-              passenger_count        integer,
-              trip_distance          double precision,
-              RatecodeID             text,
-              store_and_fwd_flag     text,
-              PULocationID           text,
-              DOLocationID           text,
-              payment_type           integer,
-              fare_amount            double precision,
-              extra                  double precision,
-              mta_tax                double precision,
-              tip_amount             double precision,
-              tolls_amount           double precision,
-              improvement_surcharge  double precision,
-              total_amount           double precision,
-              congestion_surcharge   double precision
-          );
+          CREATE TABLE IF NOT EXISTS `{{render(vars.table)}}` (
+              unique_row_id          STRING,
+              filename               STRING,
+              VendorID               STRING,
+              tpep_pickup_datetime   TIMESTAMP,
+              tpep_dropoff_datetime  TIMESTAMP,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              RatecodeID             STRING,
+              store_and_fwd_flag     STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              payment_type           INTEGER,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              congestion_surcharge   NUMERIC
+          )
+          PARTITION BY DATE(tpep_pickup_datetime);
         
       # -----------------------------------------------------------------------
       # Create the staging table
