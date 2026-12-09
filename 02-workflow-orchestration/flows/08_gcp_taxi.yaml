@@ -285,19 +285,23 @@ tasks:
       # -----------------------------------------------------------------------
       # Merge into the final table using the staging table
       # -----------------------------------------------------------------------
-      # Compare rows in the staging table with rows already
-      # present in the final table. Insert only the rows that do not already exist
+      # Insert only the rows whose unique_row_id isn't in the final table yet,
+      # so loading the same file again adds no duplicates.
       #
-      # This prevents duplicate rows when the same data is loaded again.
-      #
+      # BigQuery doesn't enforce primary keys: duplicate rows inside one file
+      # would be inserted silently. QUALIFY + ROW_NUMBER() keeps one row per
+      # unique_row_id (BigQuery has no DISTINCT ON). BigQuery only accepts
+      # QUALIFY together with WHERE, GROUP BY or HAVING, hence WHERE TRUE.
       - id: yellow_insert_into_the_final_table
-        type: io.kestra.plugin.jdbc.postgresql.Queries
+        type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
-          MERGE INTO {{render(vars.table)}} AS T
+          MERGE INTO `{{render(vars.table)}}` AS T
           USING (
-            SELECT DISTINCT ON (unique_row_id) *
-            FROM {{render(vars.staging_table)}}
+            SELECT *
+            FROM `{{render(vars.staging_table)}}`
+            WHERE TRUE
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY unique_row_id) = 1
           ) AS S
 
           ON T.unique_row_id = S.unique_row_id
