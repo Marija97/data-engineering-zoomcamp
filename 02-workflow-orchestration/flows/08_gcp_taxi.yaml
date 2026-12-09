@@ -467,14 +467,18 @@ tasks:
       # -----------------------------------------------------------------------
       # Merge into the final table using the staging table
       # -----------------------------------------------------------------------
+      # Same as yellow: keep one row per unique_row_id, then insert only
+      # the rows that aren't in the final table yet.
       - id: green_insert_into_the_final_table
-        type: io.kestra.plugin.jdbc.postgresql.Queries
+        type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
           MERGE INTO {{render(vars.table)}} AS T
           USING (
-            SELECT DISTINCT ON (unique_row_id) *
+            SELECT *
             FROM {{render(vars.staging_table)}}
+            WHERE TRUE
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY unique_row_id) = 1
           ) AS S
 
           ON T.unique_row_id = S.unique_row_id
