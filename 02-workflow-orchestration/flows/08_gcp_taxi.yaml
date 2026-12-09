@@ -405,61 +405,41 @@ tasks:
           PARTITION BY DATE(lpep_pickup_datetime);
         
       # -----------------------------------------------------------------------
-      # Create the staging table
+      # Create an external table over the CSV in GCS
       # -----------------------------------------------------------------------
-      - id: green_create_staging_table
-        type: io.kestra.plugin.jdbc.postgresql.Queries
+      # BigQuery reads the CSV directly from GCS, without copying it.
+      # Columns must be listed in the same order as in the green CSV.
+      - id: green_create_external_table
+        type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
-          CREATE TABLE IF NOT EXISTS {{render(vars.staging_table)}} (
-              unique_row_id          text,
-              filename               text,
-              VendorID               text,
-              lpep_pickup_datetime   timestamp,
-              lpep_dropoff_datetime  timestamp,
-              store_and_fwd_flag     text,
-              RatecodeID             text,
-              PULocationID           text,
-              DOLocationID           text,
-              passenger_count        integer,
-              trip_distance          double precision,
-              fare_amount            double precision,
-              extra                  double precision,
-              mta_tax                double precision,
-              tip_amount             double precision,
-              tolls_amount           double precision,
-              ehail_fee              double precision,
-              improvement_surcharge  double precision,
-              total_amount           double precision,
-              payment_type           integer,
-              trip_type              integer,
-              congestion_surcharge   double precision
+          CREATE OR REPLACE EXTERNAL TABLE `{{render(vars.ext_table)}}` (
+              VendorID               STRING,
+              lpep_pickup_datetime   TIMESTAMP,
+              lpep_dropoff_datetime  TIMESTAMP,
+              store_and_fwd_flag     STRING,
+              RatecodeID             STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              ehail_fee              NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              payment_type           INTEGER,
+              trip_type              INTEGER,
+              congestion_surcharge   NUMERIC
+          )
+          OPTIONS (
+              format = 'CSV',
+              uris = ['{{render(vars.gcs_file)}}'],
+              skip_leading_rows = 1
           );
-
-      # -----------------------------------------------------------------------
-      # Empty the staging table
-      # -----------------------------------------------------------------------
-      - id: green_clear_staging_table
-        type: io.kestra.plugin.jdbc.postgresql.Queries
-
-        sql: |
-          TRUNCATE TABLE {{render(vars.staging_table)}};
-
-      # -----------------------------------------------------------------------
-      # Load the extracted data into the staging table
-      # -----------------------------------------------------------------------
-      - id: green_insert_data_into_staging_table
-        type: io.kestra.plugin.jdbc.postgresql.CopyIn
-        format: CSV
-        from: "{{render(vars.data)}}"
-        table: "{{render(vars.staging_table)}}"
-        # Explicitly define the order of columns in the CSV
-        columns: [VendorID, lpep_pickup_datetime, lpep_dropoff_datetime, store_and_fwd_flag, 
-        RatecodeID, PULocationID, DOLocationID, passenger_count, trip_distance, 
-        fare_amount, extra, mta_tax, tip_amount, tolls_amount, ehail_fee, 
-        improvement_surcharge, total_amount, payment_type, trip_type, 
-        congestion_surcharge]
-        header: true # CSV contains a header row
 
       # -----------------------------------------------------------------------
       # Update staging table with unique row id for each record
