@@ -253,29 +253,34 @@ tasks:
           );
 
       # -----------------------------------------------------------------------
-      # Update staging table with unique row id for each record
+      # Create the staging table with unique row id and filename
       # -----------------------------------------------------------------------
+      # Read the CSV rows through the external table and store them as a real
+      # BigQuery table, adding unique_row_id and filename in the same step.
+      # OR REPLACE gives a fresh table on every run, so no truncate is needed.
       #
-      # A set of columns is joined with ‘|’ separators and passed through 
-      # the MD5 function that generates a hash that will identify the row
-      - id: yellow_add_unique_row_id
-        type: io.kestra.plugin.jdbc.postgresql.Queries
+      # A set of columns is joined with '|' separators and passed through
+      # MD5 to get a hash that identifies the row. The third argument of
+      # ARRAY_TO_STRING ('') keeps an empty slot for NULL values, so a NULL
+      # never shifts the other columns.
+      - id: yellow_create_staging_table
+        type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
-          UPDATE {{render(vars.staging_table)}}
-          SET
-
-            unique_row_id = md5(concat_ws('|',
-              VendorID,
-              tpep_pickup_datetime,
-              tpep_dropoff_datetime,
-              PULocationID,
-              DOLocationID,
-              fare_amount,
-              trip_distance
-            )),
-
-            filename = '{{render(vars.filename)}}';
+          CREATE OR REPLACE TABLE `{{render(vars.staging_table)}}` AS
+          SELECT
+            TO_HEX(MD5(ARRAY_TO_STRING([
+              CAST(VendorID              AS STRING),
+              CAST(tpep_pickup_datetime  AS STRING),
+              CAST(tpep_dropoff_datetime AS STRING),
+              CAST(PULocationID          AS STRING),
+              CAST(DOLocationID          AS STRING),
+              CAST(fare_amount           AS STRING),
+              CAST(trip_distance         AS STRING)
+            ], '|', ''))) AS unique_row_id,
+            '{{render(vars.filename)}}' AS filename,
+            *
+          FROM `{{render(vars.ext_table)}}`;
       
       # -----------------------------------------------------------------------
       # Merge into the final table using the staging table
