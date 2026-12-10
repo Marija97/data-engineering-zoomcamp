@@ -542,12 +542,14 @@ tasks:
 finally:
 
     # -------------------------------------------------------------------------
-    # Remove the staging table
+    # Remove the staging tables
     # -------------------------------------------------------------------------
-    - id: remove_staging_table
-      type: io.kestra.plugin.jdbc.postgresql.Queries
-
+    # The CSV stays in GCS (the data lake). Only the BigQuery staging
+    # tables are removed.
+    - id: remove_staging_tables
+      type: io.kestra.plugin.gcp.bigquery.Query
       sql: |
+        DROP EXTERNAL TABLE IF EXISTS {{render(vars.ext_table)}};
         DROP TABLE IF EXISTS {{render(vars.staging_table)}};
 
     # -------------------------------------------------------------------------
