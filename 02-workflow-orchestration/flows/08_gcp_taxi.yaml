@@ -378,7 +378,7 @@ tasks:
         type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
-          CREATE TABLE IF NOT EXISTS {{render(vars.table)}} (
+          CREATE TABLE IF NOT EXISTS `{{render(vars.table)}}` (
               unique_row_id          STRING,
               filename               STRING,
               VendorID               STRING,
@@ -473,10 +473,10 @@ tasks:
         type: io.kestra.plugin.gcp.bigquery.Query
 
         sql: |
-          MERGE INTO {{render(vars.table)}} AS T
+          MERGE INTO `{{render(vars.table)}}` AS T
           USING (
             SELECT *
-            FROM {{render(vars.staging_table)}}
+            FROM `{{render(vars.staging_table)}}`
             WHERE TRUE
             QUALIFY ROW_NUMBER() OVER (PARTITION BY unique_row_id) = 1
           ) AS S
@@ -549,8 +549,8 @@ finally:
     - id: remove_staging_tables
       type: io.kestra.plugin.gcp.bigquery.Query
       sql: |
-        DROP EXTERNAL TABLE IF EXISTS {{render(vars.ext_table)}};
-        DROP TABLE IF EXISTS {{render(vars.staging_table)}};
+        DROP EXTERNAL TABLE IF EXISTS `{{render(vars.ext_table)}}`;
+        DROP TABLE IF EXISTS `{{render(vars.staging_table)}}`;
 
     # -------------------------------------------------------------------------
     # Clean up execution files
