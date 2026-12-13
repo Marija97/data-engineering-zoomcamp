@@ -2,7 +2,7 @@
 
 My Module 2 work for the **DataTalks.Club Data Engineering Zoomcamp (2026 cohort)**.
 
-This module moves the Module 1 ingestion from a one-off script to an **orchestrated, parameterized, idempotent pipeline** in [Kestra](https://kestra.io). It loads monthly NYC Taxi trip data (yellow and green) into PostgreSQL locally, and then sets up the same pipeline for Google Cloud (GCS + BigQuery).
+This module moves the Module 1 ingestion from a one-off script to an **orchestrated, parameterized, idempotent pipeline** in [Kestra](https://kestra.io). It loads monthly NYC Taxi trip data (yellow and green) into PostgreSQL locally, and then into Google Cloud (GCS + BigQuery).
 
 ---
 
@@ -12,9 +12,12 @@ This module moves the Module 1 ingestion from a one-off script to an **orchestra
 - `04_postgres_taxi_from_scratch.yaml`: an end-to-end pipeline I wrote **step by step myself** instead of copying the course solution (`04_postgres_taxi.yaml`, kept for reference).
 - `05_postgres_taxi_scheduled.yaml`: my 04 flow adapted to run **on a monthly schedule**, with **backfills** for historical months.
 - `06_gcp_kv.yaml`: stores GCP settings (project, location, bucket, dataset) in Kestra's **KV Store**. The GCS bucket and BigQuery dataset come from my **Terraform** setup in Module 1.
+- `08_gcp_taxi.yaml`: my 04 flow rebuilt for **Google Cloud**. It stores the raw CSV in GCS and loads it into partitioned BigQuery tables.
 - Database credentials and the GCP service account key stored as **Kestra secrets** instead of being hardcoded in flows.
 
 ## Pipeline Architecture
+
+This is the local Postgres pipeline (04 and 05). The BigQuery version is under [Moving to Google Cloud](#moving-to-google-cloud).
 
 ```mermaid
 graph LR
@@ -58,7 +61,7 @@ graph LR
 | **`concurrency: limit 1, behavior: QUEUE`** | All runs for one taxi type share one staging table. Two parallel runs would overwrite each other's staging data, so extra runs wait in a queue. |
 | **`pluginDefaults` for the Postgres connection** | Defines the connection once instead of repeating it in every SQL task. |
 | **Credentials via `{{ secret(...) }}`** | No passwords in the flow file. Values come from a git-ignored `.env_encoded` file. |
-| **Configuration in the KV Store, credentials in secrets** | GCP settings can change without editing any flow. The service account key stays encrypted and out of Git. |
+| **Configuration in the KV Store, credentials in secrets** | GCP settings are defined in one place and shared by all GCP flows. The service account key stays out of Git and out of the flow code. |
 | **Execution labels (`file`, `taxi`)** | Makes runs easy to find and filter in the Kestra UI. |
 | **Separate yellow / green branches** | The two datasets have different schemas (`tpep_*` vs `lpep_*` timestamps, plus extra green columns like `ehail_fee` and `trip_type`). |
 
@@ -83,12 +86,14 @@ All three runs succeeded, one per month. They ran **one after another, not in pa
 
 ## Moving to Google Cloud
 
-The next flows load the same taxi data into **Google Cloud Storage (data lake)** and **BigQuery (data warehouse)**. That changes the approach from ETL to ELT:
+`08_gcp_taxi.yaml` loads the same taxi data into **Google Cloud Storage (data lake)** and **BigQuery (data warehouse)**. That changes the approach from ETL to ELT:
 
 - **ETL** (Extract, Transform, Load): transform the data first, then load the result.
 - **ELT** (Extract, Load, Transform): load the raw CSV into GCS first, then transform it inside BigQuery, which processes large datasets much faster than a local machine.
 
-**GCP setup.** The GCS bucket and BigQuery dataset are created with Terraform in [Module 1](../01-docker-terraform/). Kestra only needs to know where they are and how to authenticate:
+### GCP Setup
+
+The GCS bucket and BigQuery dataset are created with Terraform in [Module 1](../01-docker-terraform/), so I skipped the course's `07_gcp_setup.yaml` flow. Kestra only needs to know where they are and how to authenticate:
 
 | Value | Stored in | Why |
 |---|---|---|
@@ -108,6 +113,7 @@ The next flows load the same taxi data into **Google Cloud Storage (data lake)**
 | `04_postgres_taxi_from_scratch.yaml` | **My own implementation** (described above) |
 | `05_postgres_taxi_scheduled.yaml` | **My 04 flow on a monthly schedule**, with backfills |
 | `06_gcp_kv.yaml` | GCP settings stored in the Kestra KV Store |
+| `08_gcp_taxi.yaml` | **My 04 flow on Google Cloud**: GCS as data lake, BigQuery as data warehouse |
 
 ## How to Run Locally
 
@@ -150,6 +156,15 @@ docker compose up -d
 
 **5. Set up GCP.** Create the bucket and dataset with Terraform (see [Module 1](../01-docker-terraform/)). Then add `flows/06_gcp_kv.yaml` to Kestra, adjust the values to your own project, and run it. The values appear under **Namespaces → zoomcamp.masha → KV Store**.
 
+**6. Load data into BigQuery.** Add `flows/08_gcp_taxi.yaml` to Kestra, click **Execute** and pick the taxi type, year and month. To check the result, run this in the BigQuery console with your own project and dataset:
+
+```sql
+SELECT COUNT(*) AS total_rows, COUNT(DISTINCT unique_row_id) AS unique_ids
+FROM `<project>.<dataset>.green_tripdata`;
+```
+
+Both numbers should be equal, and running the same month again shouldn't change them.
+
 > The credentials in `docker-compose.yaml` are local development defaults only.
 
 ## Key Learnings
@@ -160,3 +175,5 @@ docker compose up -d
 - A scheduled flow should get its time window from the trigger, not from inputs. The same flow then works for daily runs and for backfilling the past.
 - ETL vs ELT: in the cloud it often makes sense to load raw data first and let the warehouse do the transformations.
 - Separate configuration (KV Store) from credentials (secrets). Both stay out of flow code, but only secrets are encrypted.
+- Moving a pipeline to another database is more than translating syntax. Postgres rejects duplicate keys, while BigQuery accepts them silently, so the pipeline itself has to guarantee uniqueness.
+- Partitioning is a cost decision as well as a performance one, because BigQuery's on-demand pricing charges by the amount of data scanned.
