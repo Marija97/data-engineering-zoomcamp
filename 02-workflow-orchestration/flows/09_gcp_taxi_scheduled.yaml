@@ -1,0 +1,567 @@
+# Assignment:  Load NYC Taxi Trip Data into Google Cloud: the raw CSV goes
+#              to GCS (data lake), and the data is merged into BigQuery
+#              (data warehouse)
+#
+# Based on 08_gcp_taxi.yaml from the DataTalksClub Data Engineering
+# Zoomcamp, built by adapting my own flow 04_postgres_taxi_from_scratch.yaml
+id: 08_gcp_taxi
+namespace: zoomcamp.masha
+description: 
+  Extract Yellow and Green Taxi trip data for a selected year and month,
+  upload the raw CSV to Google Cloud Storage, and read it in BigQuery
+  through an external table. The rows are hashed in a staging table, then
+  deduplicated and merged into the final partitioned table.
+
+
+# CSV data source: https://github.com/DataTalksClub/nyc-tlc-data/releases
+# The workflow should support both Yellow Taxi and Green Taxi data and allow 
+# the user to select the taxi type, year, and month when starting the flow.
+
+# Build the input filename dynamically
+# For example: yellow_tripdata_2019-01.csv or green_tripdata_2020-05.csv
+# So we need inputs - dynamic values that are selected when starting the flow
+
+# =============================================================================
+# Input parameters
+# =============================================================================
+inputs:
+
+  # Select between Yellow Taxi and Green Taxi data
+  - id: taxi
+    type: SELECT
+    displayName: Select taxi type
+    values: [yellow, green]
+    defaults: yellow
+
+  # Select the year of the taxi data
+  - id: year
+    type: SELECT
+    displayName: Select year
+    values: ["2019", "2020"]
+    defaults: "2020"
+
+  # Select the month of the taxi data
+  - id: month
+    type: SELECT
+    displayName: Select month
+    values: ["01", "02", "03", "04", "05", "06",
+             "07", "08", "09", "10", "11", "12"]
+    defaults: "04"
+
+
+# =============================================================================
+# Common values as variables
+# =============================================================================
+# Variables are key-value pairs that let you reuse values across tasks in 
+# a flow, or across multiple flows when stored at the namespace level.
+# Their value is read with: {{render(vars.variable_name)}}
+variables:
+  
+  # Name of the file to be downloaded as data source
+  # Example: yellow + 2019 + 01 --> yellow_tripdata_2019-01.csv
+  filename: "{{inputs.taxi}}_tripdata_{{inputs.year}}-{{inputs.month}}.csv"
+
+  # Construct the URL source dynamically for the selected data file
+  # Example:     "https://github.com/DataTalksClub/nyc-tlc-data/releases/download/yellow/yellow_tripdata_2019-01.csv.gz"
+  data_src_link: "https://github.com/DataTalksClub/nyc-tlc-data/releases/download/{{inputs.taxi}}/{{vars.filename}}.gz"
+
+  # Where the raw CSV is stored in the data lake
+  # Example: gs://<bucket>/yellow_tripdata_2019-01.csv
+  gcs_file: "gs://{{kv('GCP_BUCKET_NAME')}}/{{vars.filename}}"
+
+  # External table: BigQuery reads the CSV directly from GCS, without copying it
+  ext_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging_ext" 
+ 
+  # Staging table: the CSV rows plus unique_row_id and filename
+  staging_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging"
+
+  # Final destination table
+  # Example: <project>.<dataset>.yellow_tripdata
+  table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata"
+
+  # Reference to the CSV file produced by the extract task
+  # The extract task stores its generated files in outputFiles
+  # Select the file whose name is defined by the filename variable
+  data: "{{outputs.extract.outputFiles[render(vars.filename)]}}"
+
+# =============================================================================
+# Google Cloud connection setup
+# =============================================================================
+# Define the connection once for all GCP tasks (GCS and BigQuery).
+# Non-sensitive settings come from the KV Store (set by 06_gcp_kv.yaml),
+# and the service account key comes from a Kestra secret.
+pluginDefaults:
+  - type: io.kestra.plugin.gcp
+    values:
+      serviceAccount: "{{ secret('GCP_SERVICE_ACCOUNT') }}"
+      projectId: "{{ kv('GCP_PROJECT_ID') }}"
+      location: "{{ kv('GCP_LOCATION') }}"
+
+
+# =============================================================================
+# Tasks
+# =============================================================================
+tasks:
+    # -------------------------------------------------------------------------
+    # Set labels
+    # -------------------------------------------------------------------------
+    # Add metadata/labels to the Kestra execution to make
+    # executions easier to identify in the Kestra UI
+    - id: set_labels
+      type: io.kestra.plugin.core.execution.Labels
+      labels:
+        file: "{{render(vars.filename)}}"
+        taxi: "{{inputs.taxi}}"
+   
+    # -------------------------------------------------------------------------
+    # Prepare data URL
+    # -------------------------------------------------------------------------
+    # Show the URL source for the selected data file to download
+    - id: prepare_data_source
+      type: io.kestra.plugin.core.log.Log
+      message: "Preparing data source link: {{render(vars.data_src_link)}}"
+
+
+    # -------------------------------------------------------------------------
+    # Extract / Download data
+    # -------------------------------------------------------------------------
+    # Create a task that downloads the selected .csv.gz file 
+    # from the repository and decompresses it into a CSV file
+    - id: extract
+
+      # The task for running shell commands such as wget ... | gunzip ...
+      type: io.kestra.plugin.scripts.shell.Commands
+
+      # Tell Kestra that any CSV created by this task should be captured as
+      # task outputs to make them available for other tasks via outputs._
+      outputFiles:
+        - "*.csv"
+
+      # Execute the shell command directly as a process.
+      # taskRunner specifies where/how Kestra should execute the task.
+      # Process: The command runs as a process in the execution environment
+      # rather than, for example, being sent to a Docker container.
+      taskRunner:
+        type: io.kestra.plugin.core.runner.Process
+
+      # Download the compressed file, then decompress it into a CSV.
+      # Two separate commands, so a failed download fails the task.
+      commands:
+        - wget -q {{render(vars.data_src_link)}} -O {{render(vars.filename)}}.gz
+        - gunzip -f {{render(vars.filename)}}.gz
+          
+    # -------------------------------------------------------------------------
+    # Load the raw CSV into the data lake
+    # -------------------------------------------------------------------------
+    # Upload the extracted CSV to the GCS bucket. The file stays there after
+    # the run, so the raw data is kept and can be reloaded at any time.
+    - id: upload_to_gcs
+      type: io.kestra.plugin.gcp.gcs.Upload
+      from: "{{render(vars.data)}}"
+      to: "{{render(vars.gcs_file)}}"
+
+    # =========================================================================
+    # YELLOW TAXI PIPELINE
+    # =========================================================================
+    # Execute this branch only when taxi = yellow
+    #
+    - id: if_yellow_taxi
+      type: io.kestra.plugin.core.flow.If
+
+      condition: "{{inputs.taxi == 'yellow'}}"
+
+      then:
+
+      # -----------------------------------------------------------------------
+      # Create the final table
+      # -----------------------------------------------------------------------
+      # Create the final BigQuery table if it doesn't exist.
+      # This is where the processed taxi data will ultimately be stored.
+      #
+      # BigQuery doesn't enforce primary keys, so uniqueness of unique_row_id
+      # is handled by the MERGE further below.
+      #
+      # The table is partitioned by pickup date: a query for one month only
+      # scans that month's partitions, which is faster and cheaper.
+      - id: yellow_create_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        # Data documentation for Yellow Taxi Trip Records:
+        # https://www.nyc.gov/assets/tlc/downloads/pdf/data_dictionary_trip_records_yellow.pdf
+        sql: |
+          CREATE TABLE IF NOT EXISTS `{{render(vars.table)}}` (
+              unique_row_id          STRING,
+              filename               STRING,
+              VendorID               STRING,
+              tpep_pickup_datetime   TIMESTAMP,
+              tpep_dropoff_datetime  TIMESTAMP,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              RatecodeID             STRING,
+              store_and_fwd_flag     STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              payment_type           INTEGER,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              congestion_surcharge   NUMERIC
+          )
+          PARTITION BY DATE(tpep_pickup_datetime);
+        
+      # -----------------------------------------------------------------------
+      # Create an external table over the CSV in GCS
+      # -----------------------------------------------------------------------
+      # An external table is only a definition: BigQuery reads the CSV
+      # directly from the GCS bucket when it's queried, without copying it.
+      #
+      # Columns must be listed in the same order as in the CSV.
+      - id: yellow_create_external_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          CREATE OR REPLACE EXTERNAL TABLE `{{render(vars.ext_table)}}` (
+              VendorID               STRING,
+              tpep_pickup_datetime   TIMESTAMP,
+              tpep_dropoff_datetime  TIMESTAMP,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              RatecodeID             STRING,
+              store_and_fwd_flag     STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              payment_type           INTEGER,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              congestion_surcharge   NUMERIC
+          )
+          OPTIONS (
+              format = 'CSV',
+              uris = ['{{render(vars.gcs_file)}}'],
+              skip_leading_rows = 1
+          );
+
+      # -----------------------------------------------------------------------
+      # Create the staging table with unique row id and filename
+      # -----------------------------------------------------------------------
+      # Read the CSV rows through the external table and store them as a real
+      # BigQuery table, adding unique_row_id and filename in the same step.
+      # OR REPLACE gives a fresh table on every run.
+      #
+      # A set of columns is joined with '|' separators and passed through
+      # MD5 to get a hash that identifies the row. The third argument of
+      # ARRAY_TO_STRING ('') keeps an empty slot for NULL values, so a NULL
+      # never shifts the other columns.
+      - id: yellow_create_staging_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          CREATE OR REPLACE TABLE `{{render(vars.staging_table)}}` AS
+          SELECT
+            TO_HEX(MD5(ARRAY_TO_STRING([
+              CAST(VendorID              AS STRING),
+              CAST(tpep_pickup_datetime  AS STRING),
+              CAST(tpep_dropoff_datetime AS STRING),
+              CAST(PULocationID          AS STRING),
+              CAST(DOLocationID          AS STRING),
+              CAST(fare_amount           AS STRING),
+              CAST(trip_distance         AS STRING)
+            ], '|', ''))) AS unique_row_id,
+            '{{render(vars.filename)}}' AS filename,
+            *
+          FROM `{{render(vars.ext_table)}}`;
+      
+      # -----------------------------------------------------------------------
+      # Merge into the final table using the staging table
+      # -----------------------------------------------------------------------
+      # Insert only the rows whose unique_row_id isn't in the final table yet,
+      # so loading the same file again adds no duplicates.
+      #
+      # BigQuery doesn't enforce primary keys: duplicate rows inside one file
+      # would be inserted silently. QUALIFY + ROW_NUMBER() keeps one row per
+      # unique_row_id (BigQuery has no DISTINCT ON). BigQuery only accepts
+      # QUALIFY together with WHERE, GROUP BY or HAVING, hence WHERE TRUE.
+      - id: yellow_insert_into_the_final_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          MERGE INTO `{{render(vars.table)}}` AS T
+          USING (
+            SELECT *
+            FROM `{{render(vars.staging_table)}}`
+            WHERE TRUE
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY unique_row_id) = 1
+          ) AS S
+
+          ON T.unique_row_id = S.unique_row_id
+
+          WHEN NOT MATCHED THEN
+            INSERT (
+              unique_row_id,
+              filename,
+              VendorID,
+              tpep_pickup_datetime,
+              tpep_dropoff_datetime,
+              passenger_count,
+              trip_distance,
+              RatecodeID,
+              store_and_fwd_flag,
+              PULocationID,
+              DOLocationID,
+              payment_type,
+              fare_amount,
+              extra,
+              mta_tax,
+              tip_amount,
+              tolls_amount,
+              improvement_surcharge,
+              total_amount,
+              congestion_surcharge
+            )
+
+            VALUES (
+              S.unique_row_id,
+              S.filename,
+              S.VendorID,
+              S.tpep_pickup_datetime,
+              S.tpep_dropoff_datetime,
+              S.passenger_count,
+              S.trip_distance,
+              S.RatecodeID,
+              S.store_and_fwd_flag,
+              S.PULocationID,
+              S.DOLocationID,
+              S.payment_type,
+              S.fare_amount,
+              S.extra,
+              S.mta_tax,
+              S.tip_amount,
+              S.tolls_amount,
+              S.improvement_surcharge,
+              S.total_amount,
+              S.congestion_surcharge
+            );
+
+      
+    # =========================================================================
+    # GREEN TAXI PIPELINE
+    # =========================================================================
+    # Execute this branch only when taxi = green
+    #
+    # The logic is the same as the yellow branch, 
+    # except for the green taxi data having a different schema.
+    - id: if_green_taxi
+      type: io.kestra.plugin.core.flow.If
+
+      condition: "{{inputs.taxi == 'green'}}"
+
+      then:
+
+      # -----------------------------------------------------------------------
+      # Create the final table
+      # -----------------------------------------------------------------------
+      # Same as the yellow final table, with the green schema:
+      # lpep_* timestamps, plus ehail_fee and trip_type.
+      # Partitioned by pickup date.
+      - id: green_create_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          CREATE TABLE IF NOT EXISTS `{{render(vars.table)}}` (
+              unique_row_id          STRING,
+              filename               STRING,
+              VendorID               STRING,
+              lpep_pickup_datetime   TIMESTAMP,
+              lpep_dropoff_datetime  TIMESTAMP,
+              store_and_fwd_flag     STRING,
+              RatecodeID             STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              ehail_fee              NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              payment_type           INTEGER,
+              trip_type              INTEGER,
+              congestion_surcharge   NUMERIC
+          )
+          PARTITION BY DATE(lpep_pickup_datetime);
+        
+      # -----------------------------------------------------------------------
+      # Create an external table over the CSV in GCS
+      # -----------------------------------------------------------------------
+      # BigQuery reads the CSV directly from GCS, without copying it.
+      # Columns must be listed in the same order as in the green CSV.
+      - id: green_create_external_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          CREATE OR REPLACE EXTERNAL TABLE `{{render(vars.ext_table)}}` (
+              VendorID               STRING,
+              lpep_pickup_datetime   TIMESTAMP,
+              lpep_dropoff_datetime  TIMESTAMP,
+              store_and_fwd_flag     STRING,
+              RatecodeID             STRING,
+              PULocationID           STRING,
+              DOLocationID           STRING,
+              passenger_count        INTEGER,
+              trip_distance          NUMERIC,
+              fare_amount            NUMERIC,
+              extra                  NUMERIC,
+              mta_tax                NUMERIC,
+              tip_amount             NUMERIC,
+              tolls_amount           NUMERIC,
+              ehail_fee              NUMERIC,
+              improvement_surcharge  NUMERIC,
+              total_amount           NUMERIC,
+              payment_type           INTEGER,
+              trip_type              INTEGER,
+              congestion_surcharge   NUMERIC
+          )
+          OPTIONS (
+              format = 'CSV',
+              uris = ['{{render(vars.gcs_file)}}'],
+              skip_leading_rows = 1
+          );
+
+      # -----------------------------------------------------------------------
+      # Create the staging table with unique row id and filename
+      # -----------------------------------------------------------------------
+      # Same as yellow, hashing the lpep_* timestamps.
+      - id: green_create_staging_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          CREATE OR REPLACE TABLE `{{render(vars.staging_table)}}` AS
+          SELECT
+            TO_HEX(MD5(ARRAY_TO_STRING([
+              CAST(VendorID              AS STRING),
+              CAST(lpep_pickup_datetime  AS STRING),
+              CAST(lpep_dropoff_datetime AS STRING),
+              CAST(PULocationID          AS STRING),
+              CAST(DOLocationID          AS STRING),
+              CAST(fare_amount           AS STRING),
+              CAST(trip_distance         AS STRING)
+            ], '|', ''))) AS unique_row_id,
+            '{{render(vars.filename)}}' AS filename,
+            *
+          FROM `{{render(vars.ext_table)}}`;
+      
+      # -----------------------------------------------------------------------
+      # Merge into the final table using the staging table
+      # -----------------------------------------------------------------------
+      # Same as yellow: keep one row per unique_row_id, then insert only
+      # the rows that aren't in the final table yet.
+      - id: green_insert_into_the_final_table
+        type: io.kestra.plugin.gcp.bigquery.Query
+
+        sql: |
+          MERGE INTO `{{render(vars.table)}}` AS T
+          USING (
+            SELECT *
+            FROM `{{render(vars.staging_table)}}`
+            WHERE TRUE
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY unique_row_id) = 1
+          ) AS S
+
+          ON T.unique_row_id = S.unique_row_id
+
+          WHEN NOT MATCHED THEN
+            INSERT (
+              unique_row_id,
+              filename,
+              VendorID,
+              lpep_pickup_datetime,
+              lpep_dropoff_datetime,
+              store_and_fwd_flag,
+              RatecodeID,
+              PULocationID,
+              DOLocationID,
+              passenger_count,
+              trip_distance,
+              fare_amount,
+              extra,
+              mta_tax,
+              tip_amount,
+              tolls_amount,
+              ehail_fee,
+              improvement_surcharge,
+              total_amount,
+              payment_type,
+              trip_type,
+              congestion_surcharge
+            )
+
+            VALUES (
+              S.unique_row_id,
+              S.filename,
+              S.VendorID,
+              S.lpep_pickup_datetime,
+              S.lpep_dropoff_datetime,
+              S.store_and_fwd_flag,
+              S.RatecodeID,
+              S.PULocationID,
+              S.DOLocationID,
+              S.passenger_count,
+              S.trip_distance,
+              S.fare_amount,
+              S.extra,
+              S.mta_tax,
+              S.tip_amount,
+              S.tolls_amount,
+              S.ehail_fee,
+              S.improvement_surcharge,
+              S.total_amount,
+              S.payment_type,
+              S.trip_type,
+              S.congestion_surcharge
+            );
+
+
+# =============================================================================
+# Cleanup
+# =============================================================================
+# Tasks in finally always run, whether the tasks above succeeded or failed
+finally:
+
+    # -------------------------------------------------------------------------
+    # Remove the staging tables
+    # -------------------------------------------------------------------------
+    # The CSV stays in GCS (the data lake). Only the BigQuery staging
+    # tables are removed.
+    - id: remove_staging_tables
+      type: io.kestra.plugin.gcp.bigquery.Query
+      sql: |
+        DROP EXTERNAL TABLE IF EXISTS `{{render(vars.ext_table)}}`;
+        DROP TABLE IF EXISTS `{{render(vars.staging_table)}}`;
+
+    # -------------------------------------------------------------------------
+    # Clean up execution files
+    # -------------------------------------------------------------------------
+    # Delete files created during this execution.
+    #
+    # If you'd like to explore Kestra outputs, disable this step.
+    - id: purge_files
+      type: io.kestra.plugin.core.storage.PurgeCurrentExecutionFiles
+
+
+# Runs share one external and one staging table per taxi type, so allow only
+# one execution at a time. Extra runs wait in a queue until it finishes.
+concurrency:
+  limit: 1
+  behavior: QUEUE
