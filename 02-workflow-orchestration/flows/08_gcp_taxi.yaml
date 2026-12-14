@@ -9,8 +9,8 @@ namespace: zoomcamp.masha
 description: 
   Extract Yellow and Green Taxi trip data for a selected year and month,
   upload the raw CSV to Google Cloud Storage, and read it in BigQuery
-  through an external table. The rows are hashed and deduplicated in a
-  staging table, then merged into the final partitioned table.
+  through an external table. The rows are hashed in a staging table, then
+  deduplicated and merged into the final partitioned table.
 
 
 # CSV data source: https://github.com/DataTalksClub/nyc-tlc-data/releases
@@ -72,7 +72,7 @@ variables:
   # External table: BigQuery reads the CSV directly from GCS, without copying it
   ext_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging_ext" 
  
-  # Staging table: the CSV rows plus unique_row_id and filename, deduplicated
+  # Staging table: the CSV rows plus unique_row_id and filename
   staging_table: "{{kv('GCP_PROJECT_ID')}}.{{kv('GCP_DATASET')}}.{{inputs.taxi}}_tripdata_staging"
 
   # Final destination table
@@ -144,9 +144,8 @@ tasks:
       taskRunner:
         type: io.kestra.plugin.core.runner.Process
 
-        # The shell commands to be executed
-        # wget downloads the file compressed as .gz. and gunzip decompresses it
-        # and the result gets written in the file with the name defined in variables
+      # Download the compressed file, then decompress it into a CSV.
+      # Two separate commands, so a failed download fails the task.
       commands:
         - wget -q {{render(vars.data_src_link)}} -O {{render(vars.filename)}}.gz
         - gunzip -f {{render(vars.filename)}}.gz
@@ -219,7 +218,6 @@ tasks:
       # -----------------------------------------------------------------------
       # An external table is only a definition: BigQuery reads the CSV
       # directly from the GCS bucket when it's queried, without copying it.
-      # This replaces creating, truncating and loading a staging table.
       #
       # Columns must be listed in the same order as in the CSV.
       - id: yellow_create_external_table
@@ -257,7 +255,7 @@ tasks:
       # -----------------------------------------------------------------------
       # Read the CSV rows through the external table and store them as a real
       # BigQuery table, adding unique_row_id and filename in the same step.
-      # OR REPLACE gives a fresh table on every run, so no truncate is needed.
+      # OR REPLACE gives a fresh table on every run.
       #
       # A set of columns is joined with '|' separators and passed through
       # MD5 to get a hash that identifies the row. The third argument of
@@ -562,8 +560,8 @@ finally:
       type: io.kestra.plugin.core.storage.PurgeCurrentExecutionFiles
 
 
-# Runs share one staging table per taxi type, so allow only one execution
-# at a time. Extra runs wait in a queue until the current one finishes.
+# Runs share one external and one staging table per taxi type, so allow only
+# one execution at a time. Extra runs wait in a queue until it finishes.
 concurrency:
   limit: 1
   behavior: QUEUE
