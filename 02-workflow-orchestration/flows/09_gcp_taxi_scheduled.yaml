@@ -1,16 +1,12 @@
-# Assignment:  Load NYC Taxi Trip Data into Google Cloud: the raw CSV goes
-#              to GCS (data lake), and the data is merged into BigQuery
-#              (data warehouse)
+# Assignment:  Run the GCP taxi pipeline on a schedule and backfill
+#              historical months
 #
-# Based on 08_gcp_taxi.yaml from the DataTalksClub Data Engineering
-# Zoomcamp, built by adapting my own flow 04_postgres_taxi_from_scratch.yaml
-id: 08_gcp_taxi
+# Built by adapting my own flow 08_gcp_taxi.yaml
+id: 09_gcp_taxi_scheduled
 namespace: zoomcamp.masha
-description: 
-  Extract Yellow and Green Taxi trip data for a selected year and month,
-  upload the raw CSV to Google Cloud Storage, and read it in BigQuery
-  through an external table. The rows are hashed in a staging table, then
-  deduplicated and merged into the final partitioned table.
+description:
+  Monthly scheduled version of the GCP taxi pipeline. The trigger date sets
+  which month's data is loaded, and backfills load historical months.
 
 
 # CSV data source: https://github.com/DataTalksClub/nyc-tlc-data/releases
