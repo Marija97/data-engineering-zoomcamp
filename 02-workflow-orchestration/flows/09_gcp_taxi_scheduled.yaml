@@ -547,3 +547,25 @@ finally:
 concurrency:
   limit: 1
   behavior: QUEUE
+
+
+# =============================================================================
+# Triggers
+# =============================================================================
+# Each run gets its scheduled date as {{trigger.date}}, which sets the month
+# to load. Past months can be loaded with a backfill from the Triggers tab.
+triggers:
+
+  # Load green taxi data at 09:00 UTC on the 1st day of every month
+  - id: green_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 9 1 * *"
+    inputs:
+      taxi: green
+
+  # Load yellow taxi data at 10:00 UTC on the 1st day of every month
+  - id: yellow_schedule
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 10 1 * *"
+    inputs:
+      taxi: yellow
