@@ -13,6 +13,7 @@ This module moves the Module 1 ingestion from a one-off script to an **orchestra
 - `05_postgres_taxi_scheduled.yaml`: my 04 flow adapted to run **on a monthly schedule**, with **backfills** for historical months.
 - `06_gcp_kv.yaml`: stores GCP settings (project, location, bucket, dataset) in Kestra's **KV Store**. The GCS bucket and BigQuery dataset come from my **Terraform** setup in Module 1.
 - `08_gcp_taxi.yaml`: my 04 flow rebuilt for **Google Cloud**. It stores the raw CSV in GCS and loads it into partitioned BigQuery tables.
+- `09_gcp_taxi_scheduled.yaml`: the GCP pipeline on a **monthly schedule**, backfilled with all green taxi data for 2020.
 - Database credentials and the GCP service account key stored as **Kestra secrets** instead of being hardcoded in flows.
 
 ## Pipeline Architecture
@@ -102,6 +103,12 @@ The GCS bucket and BigQuery dataset are created with Terraform in [Module 1](../
 
 `GCP_LOCATION` is `EU`, the same location as the dataset. BigQuery jobs fail if the location doesn't match the dataset's.
 
+### Scheduling and Backfill
+
+`09_gcp_taxi_scheduled.yaml` runs `08_gcp_taxi.yaml` on the same monthly schedule as the Postgres version, with the year and month taken from the trigger date. I used it to backfill green taxi data for all of 2020, one run per month. The drop in April 2020 shows the start of the COVID-19 lockdown.
+
+![BigQuery: green taxi trips per monthly file, 2020-01 to 2020-12](images/gcp_backfill_green_2020_big_query.png)
+
 ## Flows in This Folder
 
 | Flow | What it covers |
@@ -114,6 +121,7 @@ The GCS bucket and BigQuery dataset are created with Terraform in [Module 1](../
 | `05_postgres_taxi_scheduled.yaml` | **My 04 flow on a monthly schedule**, with backfills |
 | `06_gcp_kv.yaml` | GCP settings stored in the Kestra KV Store |
 | `08_gcp_taxi.yaml` | **My 04 flow on Google Cloud**: GCS as data lake, BigQuery as data warehouse |
+| `09_gcp_taxi_scheduled.yaml` | **My 08 flow on a monthly schedule**, with backfills |
 
 ## How to Run Locally
 
@@ -164,6 +172,8 @@ FROM `<project>.<dataset>.green_tripdata`;
 ```
 
 Both numbers should be equal, and running the same month again shouldn't change them.
+
+**7. Backfill on GCP.** Add `flows/09_gcp_taxi_scheduled.yaml` and run a backfill from its **Triggers** tab, as in step 4.
 
 > The credentials in `docker-compose.yaml` are local development defaults only.
 
