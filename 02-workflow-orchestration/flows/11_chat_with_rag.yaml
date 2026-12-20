@@ -44,9 +44,7 @@ tasks:
   - id: log_results
     type: io.kestra.plugin.core.log.Log
     message: |
-      ✅ RAG Response (with retrieved context):
+      RAG Response:
       {{ outputs.chat_with_rag.textOutput }}
-      
-      Note that this response is detailed, accurate, and grounded in the actual release documentation. Compare this with the output from 06_chat_without_rag.yaml.
 
 
